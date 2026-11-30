@@ -63,6 +63,18 @@ models:
           - accepted_values:
               arguments:
                 values: ['Pending Delivery', 'Delayed', 'On Time']
+      - name: payment_approval_days
+        description: "Số ngày duyệt thanh toán (order_purchase_timestamp -> order_approved_at; NULL nếu thiếu hoặc timestamp ngược)"
+        data_tests:
+          - non_negative
+      - name: seller_handling_days
+        description: "Số ngày shop xử lý & bàn giao vận chuyển (order_approved_at -> order_delivered_carrier_date; NULL nếu thiếu hoặc timestamp ngược)"
+        data_tests:
+          - non_negative
+      - name: carrier_transit_days
+        description: "Số ngày hãng vận chuyển giao tới khách (order_delivered_carrier_date -> order_delivered_customer_date; NULL nếu thiếu hoặc timestamp ngược)"
+        data_tests:
+          - non_negative
 
   - name: fct_order_items
     description: "Bảng Fact cấp chi tiết món hàng (1 dòng = 1 order_id + order_item_id) nối trực tiếp dim_products, fct_orders và dim_customers"
@@ -107,9 +119,28 @@ models:
                 to: ref('dim_products')
                 field: product_id
       - name: seller_id
-        description: "Mã người bán"
+        description: "Khóa ngoại (N:1) liên kết tới người bán trong bảng dim_sellers"
         data_tests:
           - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_sellers')
+                field: seller_id
+      - name: is_seller_late_dispatch
+        description: "Cờ đánh dấu shop giao cho đơn vị vận chuyển trễ hơn shipping_limit_date (1 = Trễ, 0 = Đúng hạn, NULL = Chưa bàn giao)"
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+      - name: seller_handling_days
+        description: "Số ngày shop xử lý trước khi bàn giao vận chuyển (NULL nếu thiếu hoặc timestamp ngược)"
+        data_tests:
+          - non_negative
+      - name: carrier_transit_days
+        description: "Số ngày đơn vị vận chuyển giao tới khách (NULL nếu thiếu hoặc timestamp ngược)"
+        data_tests:
+          - non_negative
       - name: order_status
         description: "Trạng thái hiện tại của đơn hàng"
         data_tests:
@@ -180,3 +211,28 @@ models:
         description: "Trọng lượng sản phẩm (gram)"
         data_tests:
           - non_negative
+
+  - name: dim_sellers
+    description: "Bảng Dimension người bán (1 dòng = 1 seller_id) phục vụ phân tích hiệu suất giao hàng Seller vs. Carrier"
+    columns:
+      - name: seller_id
+        description: "Khóa chính của người bán"
+        data_tests:
+          - unique
+          - not_null
+      - name: state
+        description: "Mã bang 2 ký tự của người bán tại Brazil"
+        data_tests:
+          - not_null
+
+  - name: metricflow_time_spine
+    description: "Bảng trục thời gian liên tục cấp ngày (2016-2020) phục vụ dbt MetricFlow Semantic Layer"
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        description: "Ngày dương lịch (granularity = day)"
+        granularity: day
+        data_tests:
+          - unique
+          - not_null

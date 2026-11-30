@@ -15,9 +15,11 @@ implicit_indents = allow
 
 [sqlfluff:templater:jinja]
 apply_dbt_builtins = true
+load_macros_from_path = dbt/macros
 
 [sqlfluff:templater:jinja:context]
 this = public_marts.dummy_target
+target = {"type": "redshift"}
 
 [sqlfluff:rules:aliasing.table]
 aliasing = implicit

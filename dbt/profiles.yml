@@ -10,3 +10,8 @@ ecommerce_dbt:
       dbname: dev
       schema: public
       threads: 4
+    local_duckdb:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', 'local_warehouse/olist.duckdb') }}"
+      schema: public
+      threads: 4

@@ -1,4 +1,4 @@
-.PHONY: help aws-verify verify upload-data export-data cfn-validate cfn-deploy cfn-status cfn-delete
+.PHONY: help aws-verify verify upload-data export-data duckdb-load duckdb-build semantic-list cfn-validate cfn-deploy cfn-status cfn-delete
 
 STACK_NAME ?= olist-v5-pipeline-stack
 PROJECT_PREFIX ?= olist-v5
@@ -15,6 +15,9 @@ help:
 	@echo "  make verify                - Chạy kiểm tra cú pháp Python, unit tests, cfn-lint và dbt parse (offline)"
 	@echo "  make upload-data BUCKET=... - Tải các file CSV từ thư mục data/ lên S3"
 	@echo "  make export-data           - Xuất các bảng marts từ Redshift ra file CSV (exports/)"
+	@echo "  make duckdb-load           - Nạp 9 CSV trong data/ vào DuckDB local ($0 dev/test)"
+	@echo "  make duckdb-build          - Chạy dbt build toàn bộ mô hình & tests trên DuckDB local ($0)"
+	@echo "  make semantic-list         - Liệt kê danh mục MetricFlow Semantic Layer"
 	@echo "  make cfn-validate          - Kiểm tra cú pháp template CloudFormation (infra/cloudformation/template.yaml)"
 	@echo "  make cfn-deploy [ALERT_EMAIL=you@email.com] - Deploy/Update CloudFormation Stack V5 ($0 Free Tier mode)"
 	@echo "  make cfn-status            - Xem trạng thái và Outputs của CloudFormation Stack V5"
@@ -24,7 +27,7 @@ aws-verify:
 	aws sts get-caller-identity
 
 verify:
-	python3 -m py_compile dags/ecommerce_pipeline_dag.py dags/ecommerce_weekly_full_refresh_dag.py include/ingestion_guards.py include/sqs_parser.py scripts/export_to_csv.py scripts/empty_versioned_bucket.py tests/test_ingestion_guards.py tests/test_sqs_parser.py
+	python3 -m py_compile dags/ecommerce_pipeline_dag.py dags/ecommerce_weekly_full_refresh_dag.py include/ingestion_guards.py include/sqs_parser.py include/semantic_layer.py scripts/export_to_csv.py scripts/empty_versioned_bucket.py scripts/load_local_duckdb.py scripts/query_semantic_metrics.py tests/test_ingestion_guards.py tests/test_sqs_parser.py tests/test_semantic_layer.py
 	python3 -m unittest tests/test_ingestion_guards.py tests/test_sqs_parser.py -v
 	@if command -v cfn-lint >/dev/null 2>&1; then \
 		cfn-lint $(CFN_TEMPLATE); \
@@ -34,8 +37,10 @@ verify:
 	fi
 	@if [ -x "./venv/bin/dbt" ]; then \
 		DBT_REDSHIFT_PASSWORD=local_verify_dummy ./venv/bin/dbt parse --project-dir dbt --profiles-dir dbt; \
+		./venv/bin/python -m unittest tests/test_semantic_layer.py -v; \
 	elif command -v dbt >/dev/null 2>&1; then \
 		DBT_REDSHIFT_PASSWORD=local_verify_dummy dbt parse --project-dir dbt --profiles-dir dbt; \
+		python3 -m unittest tests/test_semantic_layer.py -v; \
 	else \
 		echo "ℹ️ Bỏ qua dbt parse (không tìm thấy dbt CLI trong môi trường hiện tại)."; \
 	fi
@@ -85,4 +90,25 @@ export-data:
 		./venv/bin/python scripts/export_to_csv.py; \
 	else \
 		python3 scripts/export_to_csv.py; \
+	fi
+
+duckdb-load:
+	@if [ -x "./venv/bin/python" ]; then \
+		./venv/bin/python scripts/load_local_duckdb.py; \
+	else \
+		python3 scripts/load_local_duckdb.py; \
+	fi
+
+duckdb-build:
+	@if [ -x "./venv/bin/dbt" ]; then \
+		./venv/bin/dbt build --full-refresh --target local_duckdb --project-dir dbt --profiles-dir dbt; \
+	else \
+		dbt build --full-refresh --target local_duckdb --project-dir dbt --profiles-dir dbt; \
+	fi
+
+semantic-list:
+	@if [ -x "./venv/bin/python" ]; then \
+		./venv/bin/python scripts/query_semantic_metrics.py --list; \
+	else \
+		python3 scripts/query_semantic_metrics.py --list; \
 	fi

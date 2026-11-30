@@ -85,7 +85,11 @@ affected_customers as (
     from customer_order_history
     where
         order_purchase_timestamp >= (
-            select dateadd(day, -3, coalesce(max(tgt.most_recent_order_date), cast('2016-01-01' as timestamp)))
+            select
+                {{ cross_db_dateadd_days(
+                    -3,
+                    "coalesce(max(tgt.most_recent_order_date), cast('2016-01-01' as timestamp))"
+                ) }}
             from {{ this }} tgt
         )
 

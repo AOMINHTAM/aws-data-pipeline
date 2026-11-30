@@ -44,10 +44,14 @@ jobs:
             dags/ecommerce_weekly_full_refresh_dag.py \
             include/ingestion_guards.py \
             include/sqs_parser.py \
+            include/semantic_layer.py \
             scripts/export_to_csv.py \
             scripts/empty_versioned_bucket.py \
+            scripts/load_local_duckdb.py \
+            scripts/query_semantic_metrics.py \
             tests/test_ingestion_guards.py \
-            tests/test_sqs_parser.py
+            tests/test_sqs_parser.py \
+            tests/test_semantic_layer.py
 
       - name: Run Python unit tests
         run: python -m unittest tests/test_ingestion_guards.py tests/test_sqs_parser.py -v
@@ -67,8 +71,8 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install dbt-redshift and SQLFluff linter
-        run: python -m pip install --upgrade pip dbt-redshift sqlfluff
+      - name: Install dbt-redshift, MetricFlow, and SQLFluff linter
+        run: python -m pip install --upgrade pip "dbt-redshift>=1.11.0,<2.0.0" "metricflow>=0.213.0,<0.214.0" sqlfluff
 
       - name: Lint dbt SQL models & singular tests (SQLFluff Redshift dialect)
         run: sqlfluff lint dbt/models/ dbt/tests/*.sql
@@ -77,6 +81,9 @@ jobs:
         env:
           DBT_REDSHIFT_PASSWORD: ci_dummy_password_no_aws_call
         run: dbt parse --project-dir dbt --profiles-dir dbt
+
+      - name: Validate MetricFlow Semantic Layer compilation (offline)
+        run: python -m unittest tests/test_semantic_layer.py -v
 
   # Job 3: Build Astro Docker Runtime 3.3 và kiểm thử import Airflow 3 DAG + Cosmos
   airflow-dag-validation:
