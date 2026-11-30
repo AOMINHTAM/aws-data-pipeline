@@ -20,7 +20,10 @@ orders as (
         order_id,
         customer_id,
         order_status,
-        order_purchase_timestamp
+        order_purchase_timestamp,
+        order_approved_at,
+        order_delivered_carrier_date,
+        order_delivered_customer_date
     from {{ ref('stg_orders') }}
 ),
 
@@ -41,7 +44,31 @@ enriched_items as (
         oi.seller_id,
         o.order_status,
         o.order_purchase_timestamp,
+        o.order_approved_at,
+        o.order_delivered_carrier_date,
+        o.order_delivered_customer_date,
         oi.shipping_limit_date,
+        case
+            when
+                o.order_approved_at is null
+                or o.order_delivered_carrier_date is null
+                or o.order_delivered_carrier_date < o.order_approved_at
+                then null
+            else {{ cross_db_datediff_days('o.order_approved_at', 'o.order_delivered_carrier_date') }}
+        end as seller_handling_days,
+        case
+            when
+                o.order_delivered_carrier_date is null
+                or o.order_delivered_customer_date is null
+                or o.order_delivered_customer_date < o.order_delivered_carrier_date
+                then null
+            else {{ cross_db_datediff_days('o.order_delivered_carrier_date', 'o.order_delivered_customer_date') }}
+        end as carrier_transit_days,
+        case
+            when o.order_delivered_carrier_date is null or oi.shipping_limit_date is null then null
+            when o.order_delivered_carrier_date > oi.shipping_limit_date then 1
+            else 0
+        end as is_seller_late_dispatch,
         oi.price,
         oi.freight_value,
         oi.total_item_value
@@ -60,13 +87,21 @@ left join {{ this }} t
 where
     t.order_item_key is null
     or ei.order_purchase_timestamp >= (
-        select dateadd(day, -3, coalesce(max(tgt.order_purchase_timestamp), cast('2016-01-01' as timestamp)))
+        select
+            {{ cross_db_dateadd_days(
+                -3,
+                "coalesce(max(tgt.order_purchase_timestamp), cast('2016-01-01' as timestamp))"
+            ) }}
         from {{ this }} tgt
     )
     or coalesce(ei.order_status, '') <> coalesce(t.order_status, '')
     or coalesce(ei.product_id, '') <> coalesce(t.product_id, '')
     or coalesce(ei.seller_id, '') <> coalesce(t.seller_id, '')
     or coalesce(ei.customer_unique_id, '') <> coalesce(t.customer_unique_id, '')
+    or coalesce(ei.order_delivered_carrier_date, cast('1900-01-01' as timestamp))
+    <> coalesce(t.order_delivered_carrier_date, cast('1900-01-01' as timestamp))
+    or coalesce(ei.order_delivered_customer_date, cast('1900-01-01' as timestamp))
+    <> coalesce(t.order_delivered_customer_date, cast('1900-01-01' as timestamp))
     or coalesce(ei.price, 0) <> coalesce(t.price, 0)
     or coalesce(ei.freight_value, 0) <> coalesce(t.freight_value, 0)
 {% else %}

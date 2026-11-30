@@ -163,3 +163,14 @@ models:
         data_tests:
           - unique
           - not_null
+
+  - name: stg_sellers
+    description: "Silver view người bán chuẩn hóa zip_code, city, state từ raw_data.sellers"
+    columns:
+      - name: seller_id
+        data_tests:
+          - unique
+          - not_null
+      - name: state
+        data_tests:
+          - not_null

@@ -13,8 +13,8 @@
 | **Repository** | [github.com/AOMINHTAM/aws-data-pipeline](https://github.com/AOMINHTAM/aws-data-pipeline) |
 | **Dataset sử dụng** | Olist Brazilian E-Commerce Dataset (~120MB, ~100k đơn hàng, 9 quan hệ) |
 | **Công nghệ cốt lõi** | AWS (CloudFormation, S3, SQS + DLQ, CloudWatch, SNS, Redshift Serverless, IAM), dbt Core, Apache Airflow 3 (Astro CLI & Astronomer Cosmos), Docker, Python (`redshift-connector`, `boto3`, `pandas`), WSL2 Ubuntu |
-| **Lịch sử hoàn thành** | **V2 (Baseline):** 10/2026 • **V3 (S3 Sensor):** 12/11/2026 • **V4 (`v4.0.1`):** 13/11/2026 • **V5 (`5.0.0` CloudOps):** 18/11/2026 • **V5 (`5.3.0` Star Schema & 146-Test DQ):** 25/11/2026 |
-| **Trạng thái** | ✅ **HOÀN THÀNH TOÀN DIỆN & PHÁT HÀNH `5.3.0` (Latest — 100% LIVE VERIFIED)** |
+| **Lịch sử hoàn thành** | **V2 (Baseline):** 10/2026 • **V3 (S3 Sensor):** 12/11/2026 • **V4 (`v4.0.1`):** 13/11/2026 • **V5 (`5.0.0` CloudOps):** 18/11/2026 • **V5 (`5.3.0` Star Schema):** 25/11/2026 • **V5 (`5.4.0` Semantic Layer):** 30/11/2026 |
+| **Trạng thái** | ✅ **HOÀN THÀNH TOÀN DIỆN & PHÁT HÀNH `5.4.0` (Latest — 100% LIVE VERIFIED)** |
 
 ---
 
@@ -253,7 +253,8 @@ flowchart TB
 >   - Sau `maxReceiveCount=3`, SQS chuyển message sang `olist-v5-s3-raw-arrival-dlq-dev` (`1` message) → CloudWatch Alarms (`dlq-messages-visible`, `backlog-age`, `inflight-sustained`) chuyển Đỏ **`In alarm`** và SNS gửi email cảnh báo thật tới Gmail.
 >   - Sau khi khôi phục CSV hợp lệ và chạy `aws sqs start-message-move-task` (**DLQ Redrive**), DAG Run phục hồi **PASS 17/17 tasks**, `ops.pipeline_ingestion_audit` ghi tiếp `SWAPPED` → `ARCHIVED` → `COMPLETED`, SQS Main & DLQ về `0/0`, và **4/4 CloudWatch Alarms tự quay về Xanh `OK`**.
 
-#### 5. Chuỗi Nâng cấp Hardening, Data Quality & Star Schema (`5.0.1` → `5.3.0`, 18–25/11/2026)
-- **`5.0.1` & `5.0.2`:** Vá 12 nhóm điểm mù (Two-Phase Batch Staging, `validate_csv_header`, fail-closed audit, Safe ACK theo `event_token`, `S3RawBucketPolicy` HTTPS), bổ sung Redshift `DISTKEY`/`SORTKEY`, ghim `VersionId` + `sequencer` (`23/23` Python unit tests), và `SQLFluff` Redshift CI.
-- **`5.2.0` & `5.3.0` (LIVE Verified trên Redshift Serverless, 25/11/2026):** Hoàn thiện **Kimball Star Schema 2 Facts + 2 Dimensions** ([`fct_order_items`](../dbt/models/marts/fct_order_items.sql) + `dim_customers` đúng grain `customer_unique_id` `96,096` dòng) và mở rộng Data Quality lên **`146` dbt tests 3 tầng** (`44` Bronze + `45` Silver + `51` Gold schema + `6` singular đối soát) — **LIVE `dbt build --full-refresh` `PASS=156, WARN=1, ERROR=0`** (`256.03s`) và **incremental `dbt build` `PASS=56, WARN=0, ERROR=0`** (`96.33s`).
+#### 5. Chuỗi Nâng cấp Hardening, Data Quality, Star Schema & Semantic Layer (`5.0.1` → `5.4.0`, 18–30/11/2026)
+- **`5.0.1` & `5.0.2`:** Vá 12 nhóm điểm mù (Two-Phase Batch Staging, `validate_csv_header`, fail-closed audit, Safe ACK theo `event_token`, `S3RawBucketPolicy` HTTPS), bổ sung Redshift `DISTKEY`/`SORTKEY`, ghim `VersionId` + `sequencer`, và `SQLFluff` Redshift CI.
+- **`5.2.0` & `5.3.0` (LIVE Verified trên Redshift Serverless, 25/11/2026):** Hoàn thiện **Kimball Star Schema 2 Facts + 2 Dimensions** ([`fct_order_items`](../dbt/models/marts/fct_order_items.sql) + `dim_customers` đúng grain `customer_unique_id` `96,096` dòng) và mở rộng Data Quality lên `146` dbt tests 3 tầng (`PASS=156, WARN=1, ERROR=0` full-refresh; `PASS=56, WARN=0, ERROR=0` incremental).
+- **`5.4.0` (LIVE Verified trên Redshift Serverless & DuckDB local, 30/11/2026):** Xây dựng **dbt MetricFlow Semantic Layer** ([`semantic_models.yml`](../dbt/models/marts/semantic_models.yml) + [`metrics.yml`](../dbt/models/marts/metrics.yml): `5` semantic models, `36` metrics chuẩn hóa, `5` saved queries, `metricflow_time_spine` `DISTSTYLE ALL`), bổ sung [`stg_sellers`](../dbt/models/staging/stg_sellers.sql) → [`dim_sellers`](../dbt/models/marts/dim_sellers.sql) và tách 3 chặng SLA không âm (`payment_approval_days`, `seller_handling_days`, `carrier_transit_days`, `is_seller_late_dispatch`), chạy **Dual-Target Redshift + DuckDB `$0`** ([`include/semantic_layer.py`](../include/semantic_layer.py), [`scripts/query_semantic_metrics.py`](../scripts/query_semantic_metrics.py)), nâng tổng kiểm thử lên **`161` dbt tests** + **`28/28` unit tests** — **LIVE Redshift Serverless `PASS=74, WARN=0, ERROR=0`** (`216.19s` full-refresh), **incremental `PASS=63, WARN=0, ERROR=0`** (`122.74s`), và 5/5 `saved_queries` chạy trực tiếp trên Redshift khớp 100% DuckDB (`PASS=174, WARN=1, ERROR=0`).
 

@@ -1,0 +1,213 @@
+version: 2
+
+semantic_models:
+  - name: orders
+    description: "Semantic model cấp đơn hàng từ public_marts.fct_orders (1 dòng = 1 order_id)"
+    model: ref('fct_orders')
+    defaults:
+      agg_time_dimension: order_purchase_timestamp
+    entities:
+      - name: order
+        type: primary
+        expr: order_id
+      - name: customer
+        type: foreign
+        expr: customer_unique_id
+    dimensions:
+      - name: order_purchase_timestamp
+        type: time
+        type_params:
+          time_granularity: day
+      - name: order_delivered_customer_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: order_status
+        type: categorical
+      - name: primary_payment_type
+        type: categorical
+      - name: delivery_status
+        type: categorical
+      - name: is_delayed
+        type: categorical
+    measures:
+      - name: order_count
+        agg: count
+        expr: order_id
+      - name: order_count_float
+        agg: sum
+        expr: "1.0"
+      - name: total_items_float
+        agg: sum
+        expr: "cast(total_items as double precision)"
+      - name: total_order_cost
+        agg: sum
+        expr: "cast(total_order_cost as double precision)"
+      - name: total_item_value
+        agg: sum
+        expr: "cast(total_item_value as double precision)"
+      - name: total_freight_value
+        agg: sum
+        expr: "cast(total_freight_value as double precision)"
+      - name: total_payment_value
+        agg: sum
+        expr: "cast(total_payment_value as double precision)"
+      - name: on_time_orders
+        agg: sum
+        expr: "case when delivery_status = 'On Time' then 1.0 else 0.0 end"
+      - name: delayed_orders
+        agg: sum
+        expr: "case when delivery_status = 'Delayed' then 1.0 else 0.0 end"
+      - name: avg_delivery_duration_days
+        agg: average
+        expr: "cast(delivery_duration_days as double precision)"
+      - name: avg_estimated_delivery_days
+        agg: average
+        expr: "cast(estimated_delivery_duration_days as double precision)"
+      - name: avg_delay_days
+        agg: average
+        expr: "cast(delay_days as double precision)"
+      - name: avg_payment_approval_days
+        agg: average
+        expr: "cast(payment_approval_days as double precision)"
+      - name: avg_seller_handling_days
+        agg: average
+        expr: "cast(seller_handling_days as double precision)"
+      - name: avg_carrier_transit_days
+        agg: average
+        expr: "cast(carrier_transit_days as double precision)"
+      - name: avg_review_score
+        agg: average
+        expr: "cast(review_score as double precision)"
+
+  - name: order_items
+    description: "Semantic model cấp dòng sản phẩm từ public_marts.fct_order_items (1 dòng = 1 order_item_key)"
+    model: ref('fct_order_items')
+    defaults:
+      agg_time_dimension: order_purchase_timestamp
+    entities:
+      - name: order_item
+        type: primary
+        expr: order_item_key
+      - name: order
+        type: foreign
+        expr: order_id
+      - name: customer
+        type: foreign
+        expr: customer_unique_id
+      - name: product
+        type: foreign
+        expr: product_id
+      - name: seller
+        type: foreign
+        expr: seller_id
+    dimensions:
+      - name: order_purchase_timestamp
+        type: time
+        type_params:
+          time_granularity: day
+      - name: order_status
+        type: categorical
+      - name: is_seller_late_dispatch
+        type: categorical
+    measures:
+      - name: order_item_count
+        agg: count
+        expr: order_item_key
+      - name: item_merchandise_revenue
+        agg: sum
+        expr: "cast(price as double precision)"
+      - name: item_freight_value
+        agg: sum
+        expr: "cast(freight_value as double precision)"
+      - name: item_total_value
+        agg: sum
+        expr: "cast(total_item_value as double precision)"
+      - name: item_seller_handling_days
+        agg: average
+        expr: "cast(seller_handling_days as double precision)"
+      - name: item_carrier_transit_days
+        agg: average
+        expr: "cast(carrier_transit_days as double precision)"
+      - name: seller_late_dispatch_count
+        agg: sum
+        expr: "case when is_seller_late_dispatch = 1 then 1.0 else 0.0 end"
+      - name: seller_dispatched_item_count
+        agg: sum
+        expr: "case when is_seller_late_dispatch is not null then 1.0 else 0.0 end"
+
+  - name: customers
+    description: >-
+      Semantic model khách hàng thật (customer_unique_id grain) từ public_marts.dim_customers.
+      Lưu ý: agg_time_dimension gắn với first_order_date nên mọi truy vấn cắt theo metric_time phản ánh
+      Cohort Acquisition LTV (không dùng thay thế cho doanh thu phát sinh trong tháng net_delivered_revenue).
+    model: ref('dim_customers')
+    defaults:
+      agg_time_dimension: first_order_date
+    entities:
+      - name: customer
+        type: primary
+        expr: customer_unique_id
+    dimensions:
+      - name: first_order_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: most_recent_order_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: customer_city
+        type: categorical
+        expr: city
+      - name: customer_state
+        type: categorical
+        expr: state
+      - name: customer_segment
+        type: categorical
+    measures:
+      - name: customer_count
+        agg: count
+        expr: customer_unique_id
+      - name: customer_count_float
+        agg: sum
+        expr: "1.0"
+      - name: returning_customer_count
+        agg: sum
+        expr: "case when customer_segment = 'Returning Customer' then 1.0 else 0.0 end"
+      - name: total_customer_ltv
+        agg: sum
+        expr: "cast(lifetime_spend as double precision)"
+      - name: avg_customer_ltv_measure
+        agg: average
+        expr: "cast(lifetime_spend as double precision)"
+
+  - name: products
+    description: "Semantic model danh mục sản phẩm chuẩn tiếng Anh từ public_marts.dim_products"
+    model: ref('dim_products')
+    entities:
+      - name: product
+        type: primary
+        expr: product_id
+    dimensions:
+      - name: category_name
+        type: categorical
+      - name: category_name_portuguese
+        type: categorical
+      - name: product_photos_qty
+        type: categorical
+
+  - name: sellers
+    description: "Semantic model người bán từ public_marts.dim_sellers"
+    model: ref('dim_sellers')
+    entities:
+      - name: seller
+        type: primary
+        expr: seller_id
+    dimensions:
+      - name: seller_city
+        type: categorical
+        expr: city
+      - name: seller_state
+        type: categorical
+        expr: state

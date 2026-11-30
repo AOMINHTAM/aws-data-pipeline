@@ -2,7 +2,7 @@ version: 2
 
 sources:
   - name: raw_data
-    database: dev
+    database: "{{ target.database }}"
     schema: raw_data
     description: "Bộ dữ liệu thô Olist Brazilian E-Commerce được nạp từ S3"
     tables:

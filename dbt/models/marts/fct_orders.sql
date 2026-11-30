@@ -86,17 +86,27 @@ affected_order_ids as (
     where
         t.order_id is null
         or o.order_purchase_timestamp >= (
-            select dateadd(day, -3, coalesce(max(tgt.order_purchase_timestamp), cast('2016-01-01' as timestamp)))
+            select
+                {{ cross_db_dateadd_days(
+                    -3,
+                    "coalesce(max(tgt.order_purchase_timestamp), cast('2016-01-01' as timestamp))"
+                ) }}
             from {{ this }} tgt
         )
         or o.order_delivered_customer_date >= (
-            select dateadd(day, -3, coalesce(max(tgt.order_delivered_customer_date), cast('2016-01-01' as timestamp)))
+            select
+                {{ cross_db_dateadd_days(
+                    -3,
+                    "coalesce(max(tgt.order_delivered_customer_date), cast('2016-01-01' as timestamp))"
+                ) }}
             from {{ this }} tgt
         )
         or coalesce(c.customer_unique_id, '') <> coalesce(t.customer_unique_id, '')
         or coalesce(o.order_status, '') <> coalesce(t.order_status, '')
         or coalesce(o.order_approved_at, cast('1900-01-01' as timestamp))
         <> coalesce(t.order_approved_at, cast('1900-01-01' as timestamp))
+        or coalesce(o.order_delivered_carrier_date, cast('1900-01-01' as timestamp))
+        <> coalesce(t.order_delivered_carrier_date, cast('1900-01-01' as timestamp))
         or coalesce(o.order_delivered_customer_date, cast('1900-01-01' as timestamp))
         <> coalesce(t.order_delivered_customer_date, cast('1900-01-01' as timestamp))
         or coalesce(o.order_estimated_delivery_date, cast('1900-01-01' as timestamp))
@@ -135,7 +145,11 @@ affected_order_ids as (
         on t.order_id = r.order_id
     where
         r.latest_review_at >= (
-            select dateadd(day, -3, coalesce(max(tgt.order_purchase_timestamp), cast('2016-01-01' as timestamp)))
+            select
+                {{ cross_db_dateadd_days(
+                    -3,
+                    "coalesce(max(tgt.order_purchase_timestamp), cast('2016-01-01' as timestamp))"
+                ) }}
             from {{ this }} tgt
         )
         or coalesce(cast(r.review_score as decimal(10, 4)), -1)
@@ -163,6 +177,7 @@ final as (
         o.order_status,
         o.order_purchase_timestamp,
         o.order_approved_at,
+        o.order_delivered_carrier_date,
         o.order_delivered_customer_date,
         o.order_estimated_delivery_date,
 
@@ -175,10 +190,38 @@ final as (
         p.primary_payment_type,
         p.max_installments,
 
-        -- Chỉ số vận chuyển (Delivery Performance Metrics)
-        datediff(day, o.order_purchase_timestamp, o.order_delivered_customer_date) as delivery_duration_days,
-        datediff(day, o.order_purchase_timestamp, o.order_estimated_delivery_date) as estimated_delivery_duration_days,
-        datediff(day, o.order_estimated_delivery_date, o.order_delivered_customer_date) as delay_days,
+        -- Chỉ số vận chuyển & tách 3 chặng SLA (Approval -> Seller Handling -> Carrier Transit)
+        -- Loại trừ timestamp đảo ngược bất thường của tập Olist gốc (end < start -> NULL) để không kéo tụt trung bình
+        {{ cross_db_datediff_days('o.order_purchase_timestamp', 'o.order_delivered_customer_date') }}
+            as delivery_duration_days,
+        {{ cross_db_datediff_days('o.order_purchase_timestamp', 'o.order_estimated_delivery_date') }}
+            as estimated_delivery_duration_days,
+        {{ cross_db_datediff_days('o.order_estimated_delivery_date', 'o.order_delivered_customer_date') }}
+            as delay_days,
+        case
+            when
+                o.order_purchase_timestamp is null
+                or o.order_approved_at is null
+                or o.order_approved_at < o.order_purchase_timestamp
+                then null
+            else {{ cross_db_datediff_days('o.order_purchase_timestamp', 'o.order_approved_at') }}
+        end as payment_approval_days,
+        case
+            when
+                o.order_approved_at is null
+                or o.order_delivered_carrier_date is null
+                or o.order_delivered_carrier_date < o.order_approved_at
+                then null
+            else {{ cross_db_datediff_days('o.order_approved_at', 'o.order_delivered_carrier_date') }}
+        end as seller_handling_days,
+        case
+            when
+                o.order_delivered_carrier_date is null
+                or o.order_delivered_customer_date is null
+                or o.order_delivered_customer_date < o.order_delivered_carrier_date
+                then null
+            else {{ cross_db_datediff_days('o.order_delivered_carrier_date', 'o.order_delivered_customer_date') }}
+        end as carrier_transit_days,
         case
             when o.order_delivered_customer_date is null then null
             when o.order_delivered_customer_date > o.order_estimated_delivery_date then 1

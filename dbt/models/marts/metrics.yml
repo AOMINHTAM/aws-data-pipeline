@@ -1,0 +1,387 @@
+version: 2
+
+metrics:
+  # =====================================================================
+  # 1. SALES & FINANCE METRICS
+  # =====================================================================
+  - name: total_orders
+    label: "Total Orders"
+    description: "Tổng số đơn hàng hợp lệ toàn hệ thống (mọi trạng thái)"
+    type: simple
+    type_params:
+      measure: order_count
+
+  - name: all_orders_float
+    label: "Total Orders (Denominator)"
+    description: "Tổng số đơn hàng dạng số thực dùng cho tính tỷ lệ"
+    type: simple
+    type_params:
+      measure: order_count_float
+
+  - name: gmv
+    label: "Gross Merchandise Value (GMV)"
+    description: "Tổng giá trị đặt hàng hợp lệ (loại bỏ đơn canceled và unavailable)"
+    type: simple
+    type_params:
+      measure: total_order_cost
+    filter: |
+      {{ Dimension('order__order_status') }} NOT IN ('canceled', 'unavailable')
+
+  - name: net_delivered_revenue
+    label: "Net Delivered Invoice Value"
+    description: "Tổng giá trị hóa đơn (tiền hàng + ship) của các đơn đã giao thành công (delivered)"
+    type: simple
+    type_params:
+      measure: total_order_cost
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: net_delivered_payment_value
+    label: "Net Delivered Cash Collected"
+    description: "Tổng tiền thực thanh toán (gồm lãi trả góp/làm tròn) trên các đơn đã giao thành công (delivered)"
+    type: simple
+    type_params:
+      measure: total_payment_value
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: net_merchandise_revenue
+    label: "Net Merchandise Revenue"
+    description: "Doanh thu tiền hàng thuần (không tính phí vận chuyển) trên tập đơn delivered"
+    type: simple
+    type_params:
+      measure: total_item_value
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: delivered_freight_cost
+    label: "Delivered Freight Cost"
+    description: "Tổng phí vận chuyển của các đơn hàng đã giao thành công (delivered)"
+    type: simple
+    type_params:
+      measure: total_freight_value
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: freight_cost_share
+    label: "Freight Cost Share (%)"
+    description: "Tỷ trọng phí vận chuyển trên tổng giá trị hóa đơn của đơn hàng delivered"
+    type: ratio
+    type_params:
+      numerator: delivered_freight_cost
+      denominator: net_delivered_revenue
+
+  - name: delivered_orders
+    label: "Delivered Orders"
+    description: "Số lượng đơn hàng đã giao thành công (order_status = delivered)"
+    type: simple
+    type_params:
+      measure: order_count_float
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: delivered_aov
+    label: "Delivered Average Order Value (AOV)"
+    description: "Giá trị hóa đơn trung bình mỗi đơn hàng giao thành công"
+    type: ratio
+    type_params:
+      numerator: net_delivered_revenue
+      denominator: delivered_orders
+
+  - name: delivered_items
+    label: "Delivered Total Items"
+    description: "Tổng số món hàng trên các đơn đã giao thành công"
+    type: simple
+    type_params:
+      measure: total_items_float
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: units_per_transaction
+    label: "Units Per Transaction (UPT)"
+    description: "Số lượng sản phẩm trung bình trên mỗi đơn hàng delivered"
+    type: ratio
+    type_params:
+      numerator: delivered_items
+      denominator: delivered_orders
+
+  - name: lost_orders
+    label: "Lost Orders (Canceled / Unavailable)"
+    description: "Số đơn hàng bị hủy hoặc hết hàng không thể thực hiện"
+    type: simple
+    type_params:
+      measure: order_count_float
+    filter: |
+      {{ Dimension('order__order_status') }} IN ('canceled', 'unavailable')
+
+  - name: order_loss_rate
+    label: "Order Loss Rate (%)"
+    description: "Tỷ lệ đơn hàng bị thất bại (canceled + unavailable) trên tổng số đơn"
+    type: ratio
+    type_params:
+      numerator: lost_orders
+      denominator: all_orders_float
+
+  - name: item_merchandise_revenue
+    label: "Category / Product Merchandise Revenue"
+    description: "Tiền hàng thuần cấp dòng sản phẩm (chỉ tính đơn delivered) cho phân tích ngành hàng/SKU"
+    type: simple
+    type_params:
+      measure: item_merchandise_revenue
+    filter: |
+      {{ Dimension('order_item__order_status') }} = 'delivered'
+
+  - name: item_units_sold
+    label: "Units Sold (Line Items)"
+    description: "Tổng số món hàng bán ra ở cấp chi tiết đơn hàng (chỉ tính đơn delivered)"
+    type: simple
+    type_params:
+      measure: order_item_count
+    filter: |
+      {{ Dimension('order_item__order_status') }} = 'delivered'
+
+  # =====================================================================
+  # 2. DELIVERY SLA & SELLER VS CARRIER METRICS
+  # =====================================================================
+  - name: sla_eligible_delivered_orders
+    label: "SLA-Eligible Delivered Orders"
+    description: "Tổng đơn delivered có đủ timestamp giao hàng để đánh giá SLA (On Time / Delayed)"
+    type: simple
+    type_params:
+      measure: order_count_float
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+      AND {{ Dimension('order__delivery_status') }} IN ('On Time', 'Delayed')
+
+  - name: on_time_delivered_orders
+    label: "On-Time Delivered Orders"
+    description: "Số đơn hàng delivered được giao đúng hoặc sớm hơn ngày cam kết"
+    type: simple
+    type_params:
+      measure: on_time_orders
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+      AND {{ Dimension('order__delivery_status') }} IN ('On Time', 'Delayed')
+
+  - name: delayed_delivered_orders
+    label: "Delayed Delivered Orders"
+    description: "Số đơn hàng delivered bị giao trễ hơn ngày cam kết"
+    type: simple
+    type_params:
+      measure: delayed_orders
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+      AND {{ Dimension('order__delivery_status') }} IN ('On Time', 'Delayed')
+
+  - name: on_time_delivery_rate
+    label: "On-Time Delivery Rate (OTD%)"
+    description: "Tỷ lệ giao hàng đúng hạn chuẩn trên các đơn delivered có ngày giao thực tế"
+    type: ratio
+    type_params:
+      numerator: on_time_delivered_orders
+      denominator: sla_eligible_delivered_orders
+
+  - name: late_delivery_rate
+    label: "Late Delivery Rate (%)"
+    description: "Tỷ lệ giao hàng trễ SLA trên các đơn delivered có ngày giao thực tế"
+    type: ratio
+    type_params:
+      numerator: delayed_delivered_orders
+      denominator: sla_eligible_delivered_orders
+
+  - name: avg_actual_lead_time_days
+    label: "Average Actual Lead Time (Days)"
+    description: "Số ngày giao hàng thực tế trung bình từ lúc đặt tới lúc khách nhận (delivered)"
+    type: simple
+    type_params:
+      measure: avg_delivery_duration_days
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: avg_estimated_lead_time_days
+    label: "Average Estimated Lead Time (Days)"
+    description: "Số ngày giao hàng dự kiến trung bình mà sàn cam kết (delivered)"
+    type: simple
+    type_params:
+      measure: avg_estimated_delivery_days
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: avg_delay_days_when_late
+    label: "Average Delay Severity (Days)"
+    description: "Số ngày giao trễ trung bình khi đơn hàng đã rơi vào trạng thái Delayed"
+    type: simple
+    type_params:
+      measure: avg_delay_days
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+      AND {{ Dimension('order__delivery_status') }} = 'Delayed'
+
+  - name: avg_payment_approval_days
+    label: "Average Payment Approval Days"
+    description: >-
+      Số ngày trung bình từ lúc đặt hàng tới khi duyệt thanh toán trên tập delivered
+      (đã lọc bỏ các dòng timestamp đảo ngược bất thường).
+    type: simple
+    type_params:
+      measure: avg_payment_approval_days
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: avg_seller_handling_days
+    label: "Average Seller Handling Days"
+    description: >-
+      Số ngày trung bình từ khi duyệt thanh toán tới lúc shop bàn giao cho đơn vị vận chuyển
+      trên tập delivered (đã loại bỏ timestamp đảo ngược < 0).
+    type: simple
+    type_params:
+      measure: avg_seller_handling_days
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: avg_carrier_transit_days
+    label: "Average Carrier Transit Days"
+    description: >-
+      Số ngày trung bình đơn vị vận chuyển giao hàng từ bưu cục tới tay khách hàng
+      trên tập delivered (đã loại bỏ timestamp đảo ngược < 0).
+    type: simple
+    type_params:
+      measure: avg_carrier_transit_days
+    filter: |
+      {{ Dimension('order__order_status') }} = 'delivered'
+
+  - name: seller_late_dispatch_items
+    label: "Seller Late Dispatch Items"
+    description: "Số dòng sản phẩm bị shop bàn giao cho đơn vị vận chuyển trễ hơn shipping_limit_date"
+    type: simple
+    type_params:
+      measure: seller_late_dispatch_count
+    filter: |
+      {{ Dimension('order_item__order_status') }} = 'delivered'
+
+  - name: seller_dispatched_items
+    label: "Seller Dispatched Items"
+    description: "Tổng dòng sản phẩm delivered có đủ mốc shipping_limit_date và carrier date"
+    type: simple
+    type_params:
+      measure: seller_dispatched_item_count
+    filter: |
+      {{ Dimension('order_item__order_status') }} = 'delivered'
+
+  - name: seller_late_dispatch_rate
+    label: "Seller Late Dispatch Rate (%)"
+    description: "Tỷ lệ món hàng bị shop giao bưu cục trễ hạn cam kết trên tập delivered"
+    type: ratio
+    type_params:
+      numerator: seller_late_dispatch_items
+      denominator: seller_dispatched_items
+
+  # =====================================================================
+  # 3. CRM, LTV & CSAT METRICS
+  # =====================================================================
+  - name: unique_customers
+    label: "Total Unique Customers"
+    description: "Tổng số khách hàng thật duy nhất (grain customer_unique_id)"
+    type: simple
+    type_params:
+      measure: customer_count_float
+
+  - name: returning_customers
+    label: "Returning Customers"
+    description: "Số khách hàng thật đã mua từ 2 đơn hàng trở lên"
+    type: simple
+    type_params:
+      measure: returning_customer_count
+
+  - name: repeat_purchase_rate
+    label: "Repeat Purchase Rate (%)"
+    description: "Tỷ lệ khách hàng quay lại mua lặp lại trên tổng khách hàng thật"
+    type: ratio
+    type_params:
+      numerator: returning_customers
+      denominator: unique_customers
+
+  - name: total_customer_ltv
+    label: "Total Customer Lifetime Value (Gross Payments / Cohort LTV)"
+    description: >-
+      Tổng tiền thanh toán trọn đời (all-status gross payments, khớp dim_customers.lifetime_spend)
+      cộng gộp trên khách hàng thật (không nhân đôi). Lớn hơn GMV do bao gồm tiền thanh toán của đơn
+      canceled/unavailable và lãi trả góp. Khi cắt theo metric_time phản ánh Cohort LTV theo first_order_date.
+    type: simple
+    type_params:
+      measure: total_customer_ltv
+
+  - name: avg_customer_ltv
+    label: "Average Customer LTV (Cohort LTV)"
+    description: >-
+      Giá trị thanh toán trọn đời trung bình trên mỗi khách hàng thật (customer_unique_id).
+      Khi cắt theo metric_time phản ánh Cohort LTV theo tháng mua đầu tiên (first_order_date).
+    type: simple
+    type_params:
+      measure: avg_customer_ltv_measure
+
+  - name: avg_review_score
+    label: "Average Customer Review Score"
+    description: "Điểm đánh giá sao trung bình (1.0 - 5.0) từ khách hàng"
+    type: simple
+    type_params:
+      measure: avg_review_score
+
+saved_queries:
+  - name: executive_monthly_kpis
+    description: "Bảng tổng hợp KPI điều hành theo tháng (GMV, Doanh thu, Đơn hàng, AOV, OTD%, Review Score)"
+    query_params:
+      metrics:
+        - gmv
+        - net_delivered_revenue
+        - net_merchandise_revenue
+        - delivered_orders
+        - delivered_aov
+        - on_time_delivery_rate
+        - avg_review_score
+      group_by:
+        - "TimeDimension('metric_time', 'month')"
+
+  - name: logistics_sla_by_customer_state
+    description: "Phân tích hiệu suất giao hàng 3 chặng SLA & CSAT theo bang của khách hàng"
+    query_params:
+      metrics:
+        - delivered_orders
+        - on_time_delivery_rate
+        - late_delivery_rate
+        - avg_actual_lead_time_days
+        - avg_payment_approval_days
+        - avg_seller_handling_days
+        - avg_carrier_transit_days
+        - avg_review_score
+      group_by:
+        - "Dimension('customer__customer_state')"
+
+  - name: seller_sla_by_seller_state
+    description: "Phân tích tỷ lệ shop bàn giao bưu cục trễ và doanh thu theo bang của người bán"
+    query_params:
+      metrics:
+        - item_units_sold
+        - item_merchandise_revenue
+        - seller_late_dispatch_rate
+      group_by:
+        - "Dimension('seller__seller_state')"
+
+  - name: category_merchandise_performance
+    description: "Doanh thu tiền hàng thuần và sản lượng bán ra theo ngành hàng tiếng Anh"
+    query_params:
+      metrics:
+        - item_merchandise_revenue
+        - item_units_sold
+      group_by:
+        - "Dimension('product__category_name')"
+
+  - name: customer_segment_ltv_summary
+    description: "So sánh số lượng khách hàng, tổng LTV và LTV trung bình theo phân khúc One-Time vs Returning"
+    query_params:
+      metrics:
+        - unique_customers
+        - total_customer_ltv
+        - avg_customer_ltv
+      group_by:
+        - "Dimension('customer__customer_segment')"

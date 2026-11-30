@@ -21,11 +21,14 @@ dbt/.user.yml
 airflow_settings.yaml
 logs/
 
-# Data files (CSV raw & exports)
+# Data files (CSV raw & exports) & local DuckDB warehouse
 data/
 exports/
+local_warehouse/
 *.csv
 *.zip
+*.duckdb
+*.duckdb.wal
 
 # Local-only notes & interview guides (never push to GitHub)
 *.local.md

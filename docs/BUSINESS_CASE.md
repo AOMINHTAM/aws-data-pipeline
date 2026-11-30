@@ -33,16 +33,18 @@ This pipeline transforms those raw feeds into a **governed, event-driven Kimball
 
 ## 3. Analytical Marts & BI Consumption Contract
 
-### 3.1. Kimball Star Schema (`public_marts` — 2 Facts + 2 Dimensions)
+### 3.1. Kimball Star Schema & MetricFlow Semantic Layer (`public_marts` — 2 Facts + 3 Dimensions + Time Spine)
 1. **[`fct_orders`](../dbt/models/marts/fct_orders.sql)** *(Incremental Fact — `unique_key: order_id`, `delete+insert`)*
-   * **Business Grain:** 1 row per order (`order_id`, `99,441` rows), with `customer_unique_id` foreign key (`N:1`) to `dim_customers`.
+   * **Business Grain:** 1 row per order (`order_id`, `99,441` rows), with `customer_unique_id` foreign key (`N:1`) to `dim_customers`, plus 3-stage non-negative SLA breakdown (`payment_approval_days`, `seller_handling_days`, `carrier_transit_days` — filtering inverted Olist source timestamps).
    * **Incremental Accuracy Guarantee:** Uses an `affected_order_ids` union across upstream sources (`stg_orders`, `stg_customers`, `stg_order_items`, `stg_payments`, `stg_reviews`) so late deliveries, delayed payment settlements, or newly posted customer reviews on older orders reconcile automatically.
 2. **[`fct_order_items`](../dbt/models/marts/fct_order_items.sql)** *(Incremental Line-Item Fact — `unique_key: order_item_key`, `delete+insert`)*
-   * **Business Grain:** 1 row per order line item (`(order_id, order_item_id)`, `112,650` rows), linking `fct_orders`, `dim_customers`, and `dim_products` directly inside the Gold layer so BI never queries Silver views directly.
+   * **Business Grain:** 1 row per order line item (`(order_id, order_item_id)`, `112,650` rows), linking `fct_orders`, `dim_customers`, `dim_products`, and `dim_sellers` with `is_seller_late_dispatch` and Seller/Carrier transit breakdown.
 3. **[`dim_customers`](../dbt/models/marts/dim_customers.sql)** *(Incremental Dimension — `unique_key: customer_unique_id`, `delete+insert`)*
    * **Business Grain:** 1 row per real unique buyer (`customer_unique_id`, **`96,096` rows**), resolving returning-buyer address changes via most-recent order (`row_number()`). Eliminates LTV double-counting (`SUM(lifetime_spend) == SUM(fct_orders.total_payment_value)`).
 4. **[`dim_products`](../dbt/models/marts/dim_products.sql)** *(Dimension Table — `DISTSTYLE ALL`)*
    * **Business Grain:** 1 row per `product_id` (`32,951` rows) with translated English `category_name`, original Portuguese name, listing metadata (`product_photos_qty`), and shipping dimensions.
+5. **[`dim_sellers`](../dbt/models/marts/dim_sellers.sql)** *(Dimension Table — `DISTSTYLE ALL`, `3,095` rows)* & **[`metricflow_time_spine`](../dbt/models/marts/metricflow_time_spine.sql)** *(Daily Calendar — `DISTSTYLE ALL`)*
+   * Enables Seller-vs-Carrier SLA diagnostics (`seller_late_dispatch_rate = 9.32%`) and anchors the **dbt MetricFlow Semantic Layer** ([`semantic_models.yml`](../dbt/models/marts/semantic_models.yml) + [`metrics.yml`](../dbt/models/marts/metrics.yml): `5` semantic models, `36` governed metrics, `5` saved queries) queryable on both **Redshift Serverless** and **local DuckDB `$0`** via [`scripts/query_semantic_metrics.py`](../scripts/query_semantic_metrics.py).
 
 ### 3.2. Decoupled BI Datasets (`scripts/export_to_csv.py` → `exports/` — 100% Gold Layer)
 To keep Power BI / offline analytics fast with **$0 idle Redshift RPU cost**, [`scripts/export_to_csv.py`](../scripts/export_to_csv.py) materializes four clean analytical CSVs (`341,138` rows / `49.84 MB`) exclusively from `public_marts`:
@@ -58,7 +60,7 @@ To keep Power BI / offline analytics fast with **$0 idle Redshift RPU cost**, [`
 
 ## 4. Data Quality Contracts Protecting Business KPIs
 
-Every business metric exported to stakeholders is guarded across **ingestion + all 3 Medallion layers (`146` LIVE-verified dbt tests on Redshift Serverless: `PASS=156, WARN=1, ERROR=0` full-refresh; `PASS=56, WARN=0, ERROR=0` incremental)** before reaching `exports/` or BI dashboards:
+Every business metric exported to stakeholders is guarded across **ingestion + all 3 Medallion layers (`161` dbt tests LIVE-verified on Redshift Serverless & local DuckDB: Redshift targeted full-refresh `PASS=74, WARN=0, ERROR=0`, incremental `PASS=63, WARN=0, ERROR=0`; DuckDB full build `PASS=174, WARN=1, ERROR=0`)** plus **`5` Semantic Layer compilation unit tests (`36` metrics & `5` saved queries × 2 dialects)** before reaching `exports/` or BI dashboards:
 
 * **Ingestion & Schema Contracts (Before DWH Swap):**
   * [`validate_csv_header`](../include/ingestion_guards.py) blocks upstream schema drift before loading Redshift.
