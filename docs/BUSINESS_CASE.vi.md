@@ -33,16 +33,18 @@ Pipeline này giải quyết trọn vẹn các vấn đề trên bằng cách bi
 
 ## 3. Tầng Dữ liệu Phân tích & Đầu ra cho BI
 
-### 3.1. Mô hình Kimball Star Schema (`public_marts` — 2 Facts + 2 Dimensions)
+### 3.1. Mô hình Kimball Star Schema & MetricFlow Semantic Layer (`public_marts` — 2 Facts + 3 Dimensions + Time Spine)
 1. **[`fct_orders`](../dbt/models/marts/fct_orders.sql)** *(Incremental Fact — `unique_key: order_id`, `delete+insert`)*
-   * **Độ mịn (Grain):** 1 dòng = 1 đơn hàng (`order_id`, `99,441` dòng), gắn khóa ngoại `customer_unique_id` (`N:1`) nối tới `dim_customers`.
+   * **Độ mịn (Grain):** 1 dòng = 1 đơn hàng (`order_id`, `99,441` dòng), gắn khóa ngoại `customer_unique_id` (`N:1`) nối tới `dim_customers`, bổ sung tách 3 chặng SLA không âm (`payment_approval_days`, `seller_handling_days`, `carrier_transit_days` — lọc bỏ timestamp đảo ngược của tập Olist gốc).
    * **Đảm bảo số liệu luôn đúng khi chạy Incremental:** CTE `affected_order_ids` quét thay đổi từ các bảng nguồn (`stg_orders`, `stg_customers`, `stg_order_items`, `stg_payments`, `stg_reviews`), giúp các đơn hàng cũ mới giao xong, mới cập nhật thanh toán hoặc mới có đánh giá sao tự động đồng bộ vào Fact.
 2. **[`fct_order_items`](../dbt/models/marts/fct_order_items.sql)** *(Incremental Line-Item Fact — `unique_key: order_item_key`, `delete+insert`)*
-   * **Độ mịn (Grain):** 1 dòng = 1 món hàng trong đơn (`(order_id, order_item_id)`, `112,650` dòng), kết nối trực tiếp `fct_orders`, `dim_customers` và `dim_products` ngay ở tầng Gold để BI không phải truy vấn ngược về tầng Silver.
+   * **Độ mịn (Grain):** 1 dòng = 1 món hàng trong đơn (`(order_id, order_item_id)`, `112,650` dòng), kết nối trực tiếp `fct_orders`, `dim_customers`, `dim_products` và `dim_sellers` kèm cờ `is_seller_late_dispatch` và thời gian xử lý Seller vs. Carrier.
 3. **[`dim_customers`](../dbt/models/marts/dim_customers.sql)** *(Incremental Dimension — `unique_key: customer_unique_id`, `delete+insert`)*
    * **Độ mịn (Grain):** 1 dòng = 1 khách hàng thật (`customer_unique_id`, **`96,096` dòng**), chọn địa chỉ của đơn hàng gần nhất qua `row_number()` và xóa bỏ hoàn toàn bẫy nhân đôi LTV trên BI (`SUM(lifetime_spend) == SUM(fct_orders.total_payment_value)`).
 4. **[`dim_products`](../dbt/models/marts/dim_products.sql)** *(Dimension Table — `DISTSTYLE ALL`)*
    * **Độ mịn (Grain):** 1 dòng = 1 mã sản phẩm (`product_id`, `32,951` dòng) kèm `category_name` tiếng Anh, tên gốc tiếng Bồ Đào Nha, số lượng ảnh (`product_photos_qty`), khối lượng và kích thước đóng gói.
+5. **[`dim_sellers`](../dbt/models/marts/dim_sellers.sql)** *(Dimension Table — `DISTSTYLE ALL`, `3,095` dòng)* & **[`metricflow_time_spine`](../dbt/models/marts/metricflow_time_spine.sql)** *(Trục thời gian ngày — `DISTSTYLE ALL`)*
+   * Hỗ trợ phân tích nguyên nhân trễ theo Seller vs. Carrier (`seller_late_dispatch_rate = 9.32%`) và làm nền cho **dbt MetricFlow Semantic Layer** ([`semantic_models.yml`](../dbt/models/marts/semantic_models.yml) + [`metrics.yml`](../dbt/models/marts/metrics.yml): `5` semantic models, `36` metrics chuẩn hóa, `5` saved queries) truy vấn thống nhất trên cả **Redshift Serverless** và **DuckDB local `$0`** qua [`scripts/query_semantic_metrics.py`](../scripts/query_semantic_metrics.py).
 
 ### 3.2. Bộ 4 File CSV Sạch Phục vụ BI ([`scripts/export_to_csv.py`](../scripts/export_to_csv.py) → `exports/` — 100% Tầng Gold)
 Để Power BI và các công cụ phân tích offline chạy mượt mà với **chi phí `$0` Redshift RPU nhàn rỗi**, script xuất sẵn 4 bộ dataset chuẩn hóa (`341,138` dòng / `49.84 MB`) hoàn toàn từ tầng `public_marts`:
@@ -58,7 +60,7 @@ Pipeline này giải quyết trọn vẹn các vấn đề trên bằng cách bi
 
 ## 4. Hợp đồng Chất lượng Dữ liệu Bảo vệ Chỉ số Kinh doanh
 
-Mỗi con số kinh doanh trước khi tới tay người dùng cuối đều được bảo vệ qua **lớp nạp Python + toàn bộ 3 tầng Medallion (`146` dbt tests đã LIVE-verify trên Redshift Serverless: `PASS=156, WARN=1, ERROR=0` full-refresh; `PASS=56, WARN=0, ERROR=0` incremental)**:
+Mỗi con số kinh doanh trước khi tới tay người dùng cuối đều được bảo vệ qua **lớp nạp Python + toàn bộ 3 tầng Medallion (`161` dbt tests đã LIVE-verify trên Redshift Serverless & DuckDB local: Redshift full-refresh mục tiêu `PASS=74, WARN=0, ERROR=0`, incremental `PASS=63, WARN=0, ERROR=0`; DuckDB full build `PASS=174, WARN=1, ERROR=0`)** cùng **bộ kiểm thử biên dịch Semantic Layer (`36` metrics & `5` saved queries × 2 dialects)**:
 
 * **Lớp Bảo vệ Tầng Nạp (Trước khi ghi vào DWH):**
   * [`validate_csv_header`](../include/ingestion_guards.py) phát hiện sớm sai lệch schema/header của file CSV nguồn trước khi nạp vào Redshift.

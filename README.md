@@ -9,7 +9,7 @@
 An **event-driven, fault-tolerant ELT Data Pipeline** built as a personal Cloud Engineering project on **AWS** using **Infrastructure as Code (AWS CloudFormation)**, **Amazon S3 (Versioned Data Lake)**, **Amazon SQS + Dead-Letter Queue (DLQ)**, **Amazon CloudWatch (4 Alarms) + Amazon SNS**, **Amazon Redshift Serverless**, **dbt Core**, and **Apache Airflow 3 (Astro CLI & Astronomer Cosmos)**.
 
 > 🌐 **Portfolio Case Study & Diagrams:** [View V5 Case Study on Portfolio →](https://aominhtam-portfolio.vercel.app/projects/aws-data-pipeline.html)  
-> 📌 **Live Verification Status (`5.0.0` → `5.3.0`):** Tag **`5.0.0`** passed full live E2E AWS CloudFormation + Airflow 3 + SQS DLQ + CloudWatch/SNS Redrive verification (`17/17` tasks). Release **`5.3.0`** upgrades the Gold layer to a **2-Fact / 2-Dimension Kimball Star Schema** (`fct_orders`, `fct_order_items`, `dim_customers` at true `customer_unique_id` grain, `dim_products`) with Redshift `DISTKEY`/`SORTKEY` and **`146` 3-layer dbt tests** — **LIVE verified on Amazon Redshift Serverless** (`dbt build --full-refresh`: `PASS=156, WARN=1, ERROR=0`; incremental `dbt build`: `PASS=56, WARN=0, ERROR=0`; `make export-data`: `341,138` rows / `49.84 MB` from 100% Gold marts) plus `23/23` Python unit tests, `Ruff`, `cfn-lint`, and `SQLFluff` in GitHub Actions CI.
+> 📌 **Live Verification Status (`5.0.0` → `5.4.0`):** Tag **`5.0.0`** passed full live E2E AWS CloudFormation + Airflow 3 + SQS DLQ + CloudWatch/SNS Redrive verification (`17/17` tasks). Release **`5.3.0`** upgraded the Gold layer to a **2-Fact / 2-Dimension Star Schema** (`146` tests), and release **`5.4.0`** adds a **dbt MetricFlow Semantic Layer** (`5` semantic models, `36` metrics, `5` saved queries, `metricflow_time_spine`), **`dim_sellers`** + **3-stage SLA breakdown** (`payment_approval_days`, `seller_handling_days`, `carrier_transit_days`, `is_seller_late_dispatch`), **Dual-Target Redshift + DuckDB local (`$0`)**, and **`161` 3-layer dbt tests** — **LIVE verified on Amazon Redshift Serverless** (targeted full-refresh `PASS=74, WARN=0, ERROR=0` [`216.19s`]; incremental `PASS=63, WARN=0, ERROR=0` [`122.74s`]; all `5` saved queries & KPI packs matched DuckDB `$0` full build `PASS=174, WARN=1, ERROR=0`) plus `28/28` Python/Semantic unit tests, `Ruff`, `cfn-lint`, and `SQLFluff` in GitHub Actions CI.
 
 Upgraded from the **V4 (`v4.0.1`)** Event-Driven Data Core into **V5 Production CloudOps (AWS First Cloud Journey Standard)**:
 * **100% Reproducible CloudFormation IaC ([`infra/cloudformation/template.yaml`](infra/cloudformation/template.yaml)):** Provisions 15 core resources (and 4 conditional FinOps/Redshift resources) with **Native Stack Auto-Rollback**, `cfn-lint` CI validation, and 1-command versioned bucket clean-up (`make cfn-delete`).
@@ -27,7 +27,7 @@ Raw Olist marketplace feeds arrive across **9 fragmented CSVs** with Portuguese 
 | :--- | :--- | :--- |
 | **Finance & Sales** | Reconciling merchandise value, shipping fees, invoice totals, and installment-adjusted cash collected | [`fct_orders.sql`](dbt/models/marts/fct_orders.sql) separates `total_item_value`, `total_freight_value`, `total_order_cost`, and `total_payment_value`, ranking `primary_payment_type` by **highest payment value** alongside `max_installments`. |
 | **CRM & Marketing** | Measuring true unique buyers, repeat-purchase rate, and accurate Customer Lifetime Value (LTV) | [`dim_customers.sql`](dbt/models/marts/dim_customers.sql) aggregates full order/payment history at **`customer_unique_id` grain** (`first_order_date`, `most_recent_order_date`, `total_orders`, `lifetime_spend`) and segments `One-Time Customer` vs. `Returning Customer` — preserved across incremental runs. |
-| **Operations & Logistics** | Tracking Delivery SLA compliance across states/cities and quantifying delay impact on ratings | [`fct_orders.sql`](dbt/models/marts/fct_orders.sql) computes `delivery_duration_days`, `estimated_delivery_duration_days`, `delay_days`, `is_delayed`, and standardized `delivery_status` (`On Time`, `Delayed`, `Pending Delivery`) linked to `review_score`. |
+| **Operations & Logistics** | Tracking Delivery SLA compliance across states/cities, isolating Seller vs. Carrier delays, and quantifying delay impact on ratings | [`fct_orders.sql`](dbt/models/marts/fct_orders.sql), [`fct_order_items.sql`](dbt/models/marts/fct_order_items.sql), and [`dim_sellers.sql`](dbt/models/marts/dim_sellers.sql) split delivery into 3 non-negative stages (`payment_approval_days`, `seller_handling_days`, `carrier_transit_days`), track `is_seller_late_dispatch`, and standardize `delivery_status` (`On Time`, `Delayed`, `Pending Delivery`) linked to `review_score`. |
 | **Merchandising** | Reporting sales and shipping weight in standardized English product categories | [`stg_products.sql`](dbt/models/staging/stg_products.sql) fixes raw schema typos (`_lenght` → `_length`) and [`dim_products.sql`](dbt/models/marts/dim_products.sql) translates `category_name` with physical dimensions/weight. |
 | **Governance & FinOps** | Delivering fresh metrics without risking wiped dashboards or idle cloud spend | Event-driven ingestion updates Redshift on arrival, `ensure_non_empty_stage` + `validate_csv_header` block corrupt loads, `ops.pipeline_ingestion_audit` tracks lineage, and decoupled `exports/` CSVs power Power BI at `$0` idle RPU. |
 
@@ -68,7 +68,7 @@ Raw Olist marketplace feeds arrive across **9 fragmented CSVs** with Portuguese 
 | **Ingestion & Safe ACK** | Static manual `COPY` | Per-table `TEMP TABLE` swap + Empty-Stage Guard | Adds **`ops.pipeline_ingestion_audit`** (`SWAPPED` → `ARCHIVED` → `COMPLETED` / `FAILED`), **deterministic `archive/<audit_id>/`**, and Safe ACK verification (`verify_safe_to_ack_when_raw_missing`). |
 | **IAM & Storage Security** | Single broad IAM setup | `RedshiftS3ReadOnlyRole` (STS) + `.env` | **Split Least-Privilege IAM:** `RedshiftS3ReadOnlyRole` scoped strictly to `raw/*`; `AirflowRuntimePolicy` (no `archive/*` delete); `DlqOperatorPolicy`; **S3 Versioning + Lifecycle + AES256**. |
 | **Observability & Alerting** | Manual log check | GitHub Actions 3-job CI | **4 CloudWatch Alarms** (`DLQ >= 1`, `Age > 600s`, `InFlight >= 1 for 15m`, `Backlog >= 20`) + **`PipelineAlertTopicPolicy`** + **Amazon SNS Email Notifications**. |
-| **Data Modeling & Quality (dbt)** | Basic full rebuilds | Incremental `fct_orders` (4-source `affected_order_ids`, `delivery_status`) + LTV `dim_customers` | **2-Fact / 2-Dim Star Schema** (`fct_orders`, `fct_order_items`, `customer_unique_id` `dim_customers`, `dim_products`), **Redshift `DISTKEY`/`SORTKEY`**, **`146` 3-layer dbt tests** + `SQLFluff` CI + `100% Gold` `exports/`. |
+| **Data Modeling & Quality (dbt)** | Basic full rebuilds | Incremental `fct_orders` (4-source `affected_order_ids`, `delivery_status`) + LTV `dim_customers` | **2-Fact / 3-Dim Star Schema** (`fct_orders`, `fct_order_items`, `dim_customers`, `dim_products`, `dim_sellers`) + **dbt MetricFlow Semantic Layer** (`5` semantic models, `36` metrics, `5` saved queries, Dual-Target Redshift + DuckDB `$0`), **`161` 3-layer dbt tests** + `SQLFluff` CI. |
 
 ---
 
@@ -145,23 +145,27 @@ Dependency lineage from 9 `raw_data` sources through 7 `public_staging` views in
 * **Two-Phase Batch Staging (DB Atomicity vs. Cross-System Orchestration):** Validates CSV headers (`validate_csv_header`), stages all batch CSVs into Redshift `TEMP TABLE`s, enforces [`ensure_non_empty_stage`](include/ingestion_guards.py) (`staged_rows > 0`), and executes `DELETE + INSERT` + `SWAPPED` audit logging inside the same explicit `autocommit=False` Redshift transaction (DB-level atomicity—*not* a distributed 2PC transaction across S3/SQS).
 * **At-Least-Once Delivery, Version-Pinned Archive & Deterministic Safe ACK:** SQS enforces **at-least-once** delivery (not strict exactly-once transport). [`dags/ecommerce_pipeline_dag.py`](dags/ecommerce_pipeline_dag.py) refreshes `VisibilityTimeout=900s` (fail-closed prior to S3 modifications), copies the exact S3 object `VersionId` via [`build_s3_copy_source`](include/ingestion_guards.py) into cross-run deterministic `archive/<audit_id>/<filename>`, logs `SWAPPED` → `ARCHIVED` → `COMPLETED` (or `FAILED`), defers multi-record SQS ACKs until batch completion, and enforces [`verify_safe_to_ack_when_raw_missing`](include/ingestion_guards.py) in both Task 1 and Task 3 so duplicate redeliveries remain idempotent and a missing `raw/` object never causes a blind SQS ACK.
 * **Testing & CI Separation (CI Gates + Live Redshift Verification):**
-  * *GitHub Actions CI (executed on every push/PR to `main`):* Ruff lint, `cfn-lint`, `SQLFluff` (Redshift dialect across `dbt/models/` and `dbt/tests/*.sql` via [`.sqlfluff`](.sqlfluff)), `23/23` Python unit tests (`test_ingestion_guards.py` + `test_sqs_parser.py`), offline `dbt parse` compiling all `11` models & **`146` dbt tests** (`$0` AWS cost), and Astro Docker build + `5/5` DAG pytest cases (`0` import errors).
-  * *Live Redshift Serverless Verification (`5.3.0` — `146` 3-Layer dbt Tests):*
-    * **Full-Refresh Build (`dbt build --full-refresh`):** **`PASS=156, WARN=1, ERROR=0`** (`256.03s`) across Bronze `raw_data` (`44` source tests in [`sources.yml`](dbt/models/staging/sources.yml)), Silver `public_staging` (`45` tests in [`staging/schema.yml`](dbt/models/staging/schema.yml) — `1` calibrated `WARN` on `623` untranslated/blank Olist product categories), and Gold `public_marts` (`51` schema tests in [`marts/schema.yml`](dbt/models/marts/schema.yml) + `6` cross-layer financial/LTV/SLA singular tests in [`dbt/tests/`](dbt/tests/)).
-    * **Incremental Build (`dbt build --select fct_orders fct_order_items dim_customers`):** **`PASS=56, WARN=0, ERROR=0`** (`96.33s`), confirming `is_incremental()` (`delete+insert`) preserves exact revenue and LTV reconciliation.
+  * *GitHub Actions CI (executed on every push/PR to `main`):* Ruff lint, `cfn-lint`, `SQLFluff` (Redshift dialect across `dbt/models/` and `dbt/tests/*.sql` via [`.sqlfluff`](.sqlfluff)), `28/28` Python & Semantic Layer unit tests (`test_ingestion_guards.py`, `test_sqs_parser.py`, `test_semantic_layer.py` compiling all `36` metrics & `5` saved queries on both Redshift & DuckDB dialects), offline `dbt parse` compiling all `14` models & **`161` dbt tests** (`$0` AWS cost), and Astro Docker build + `5/5` DAG pytest cases (`0` import errors).
+  * *Live Redshift Serverless & Local DuckDB Verification (`5.4.0` — `161` 3-Layer dbt Tests + Semantic Layer):*
+    * **Redshift Serverless Full-Refresh (`metricflow_time_spine`, `stg_sellers`, `dim_sellers`, `dim_customers`, `fct_orders`, `fct_order_items`):** **`PASS=74, WARN=0, ERROR=0`** (`216.19s`); **Redshift Incremental (`fct_orders`, `fct_order_items`, `dim_customers`):** **`PASS=63, WARN=0, ERROR=0`** (`122.74s`); live MetricFlow queries (`--backend redshift`) across all KPI packs & `5` saved queries verified with exact parity to DuckDB.
+    * **Local DuckDB `$0` Full-Refresh (`dbt build --full-refresh --target local_duckdb`):** **`PASS=174, WARN=1, ERROR=0`** (`25.12s`, `1` calibrated `WARN` on untranslated Olist categories).
 
 ### 3. Cloud Security & FinOps
 * **Split Least-Privilege IAM:** `RedshiftS3ReadOnlyRole` reads strictly `raw/*` via STS `AssumeRole` (`aws:SourceAccount` constrained); `AirflowRuntimePolicy` handles `SqsMainQueue` + S3 `raw/*` (`GET/DELETE`) & `archive/*` (`GET/PUT`, no `DELETE`); `DlqOperatorPolicy` isolates DLQ inspection and `StartMessageMoveTask` redrive permissions; `PipelineAlertTopicPolicy` locks SNS publishing to account CloudWatch alarms.
 * **Workload-Driven Compute:** Stopping Astro (`astro dev stop`) halts SQS polling immediately (`$0` compute), `ecommerce_dbt_full_refresh_maintenance` starts paused (`is_paused_upon_creation=True`), S3 Lifecycle expires `archive/` after 90 days and noncurrent versions after 30 days, and [`scripts/export_to_csv.py`](scripts/export_to_csv.py) exports clean marts to `exports/` for offline Power BI analysis.
 
-### 4. Data Modeling & Redshift Physical Design (Kimball Dimensional Modeling)
-* **`raw_data` (Bronze):** 9 raw Olist tables (`99,441` orders, `112,650` items), guarded by `44` dbt source tests.
-* **`public_staging` (Silver - Views):** 7 views standardizing types and fixing upstream column typos, guarded by `45` dbt contract & FK tests.
-* **`public_marts` (Gold — 2 Facts + 2 Dimensions with Redshift `DISTKEY` / `SORTKEY`, guarded by `51` schema + `6` singular tests):**
-  * **`fct_orders` (`incremental`, `delete+insert` | `DISTKEY(customer_unique_id)`, `SORTKEY(order_purchase_timestamp, order_status)`):** Order-level Fact (`99,441` rows) with multi-source `affected_order_ids` CTE (`stg_orders`, `stg_customers`, `stg_order_items`, `stg_payments`, `stg_reviews`), FK `customer_unique_id` colocated with `dim_customers` for zero-shuffle `N:1` joins, `total_order_cost`, `primary_payment_type`, `is_delayed` (`NULL` when pending), and `delivery_status`.
-  * **`fct_order_items` (`incremental`, `delete+insert` | `DISTKEY(order_id)`, `SORTKEY(order_purchase_timestamp, product_id)`):** Line-item Fact (`112,650` rows, surrogate `order_item_key` + composite `(order_id, order_item_id)`) connecting `dim_products`, `fct_orders`, and `dim_customers` directly inside the Gold layer so BI exports read 100% from `public_marts`.
-  * **`dim_customers` (`incremental`, `delete+insert` | `DISTKEY(customer_unique_id)`, `SORTKEY(customer_unique_id, most_recent_order_date)`):** True person-level Dimension (**`96,096` rows**, `unique_key='customer_unique_id'`), taking the latest address across returning-buyer orders via deterministic `row_number()` and eliminating LTV double-counting (`assert_dim_customers_ltv_matches_fct_orders` verifies `SUM(lifetime_spend) == SUM(fct_orders.total_payment_value)`).
-  * **`dim_products` (`table` | `DISTSTYLE ALL`, `SORTKEY(category_name, product_id)`):** Static product catalog (`32,951` rows) broadcast to every Redshift slice (`dist='all'`) for zero-shuffle joins with `fct_order_items`, sorted by English `category_name`.
+### 4. Data Modeling, Semantic Layer & Redshift Physical Design
+* **`raw_data` (Bronze):** 9 raw Olist tables (`99,441` orders, `112,650` items, `3,095` sellers), guarded by `44` dbt source tests.
+* **`public_staging` (Silver - Views):** 8 views (`stg_orders`, `stg_order_items`, `stg_payments`, `stg_reviews`, `stg_customers`, `stg_products`, `stg_category_translation`, `stg_sellers`) standardizing types and fixing upstream column typos, guarded by `48` dbt contract & FK tests.
+* **`public_marts` (Gold — 2 Facts + 3 Dimensions + Time Spine with Redshift `DISTKEY` / `SORTKEY`, guarded by `63` schema + `6` singular tests):**
+  * **`fct_orders` (`incremental`, `delete+insert` | `DISTKEY(customer_unique_id)`, `SORTKEY(order_purchase_timestamp, order_status)`):** Order-level Fact (`99,441` rows) with multi-source `affected_order_ids` CTE, FK `customer_unique_id` colocated with `dim_customers`, `total_order_cost`, `primary_payment_type`, 3-stage non-negative SLA breakdown (`payment_approval_days`, `seller_handling_days`, `carrier_transit_days`), `is_delayed`, and `delivery_status`.
+  * **`fct_order_items` (`incremental`, `delete+insert` | `DISTKEY(order_id)`, `SORTKEY(order_purchase_timestamp, product_id)`):** Line-item Fact (`112,650` rows, surrogate `order_item_key`) connecting `dim_products`, `dim_sellers`, `fct_orders`, and `dim_customers` with `seller_handling_days`, `carrier_transit_days`, and `is_seller_late_dispatch`.
+  * **`dim_customers` (`incremental`, `delete+insert` | `DISTKEY(customer_unique_id)`, `SORTKEY(customer_unique_id, most_recent_order_date)`):** True person-level Dimension (**`96,096` rows**, `unique_key='customer_unique_id'`) eliminating LTV double-counting (`assert_dim_customers_ltv_matches_fct_orders`).
+  * **`dim_products` (`table` | `DISTSTYLE ALL`, `SORTKEY(category_name, product_id)`):** Product catalog (`32,951` rows) with English `category_name`.
+  * **`dim_sellers` (`table` | `DISTSTYLE ALL`, `SORTKEY(state, seller_id)`):** Seller catalog (`3,095` rows) enabling Seller-vs-Carrier SLA root-cause analysis.
+  * **`metricflow_time_spine` (`table` | `DISTSTYLE ALL`, `SORTKEY(date_day)`):** Continuous daily calendar (`2016-01-01` – `2020-12-31`, pure compute-node SQL) powering the Semantic Layer.
+* **dbt MetricFlow Semantic Layer (`5` Semantic Models, `36` Governed Metrics, `5` Saved Queries):**
+  * Declared in [`dbt/models/marts/semantic_models.yml`](dbt/models/marts/semantic_models.yml) and [`dbt/models/marts/metrics.yml`](dbt/models/marts/metrics.yml) so BI, CLI ([`scripts/query_semantic_metrics.py`](scripts/query_semantic_metrics.py)), and downstream apps share one governed metric contract across **Amazon Redshift Serverless** (`--backend redshift`) and **local DuckDB `$0`** (`--backend duckdb`, loaded via [`scripts/load_local_duckdb.py`](scripts/load_local_duckdb.py)).
 
 ---
 
@@ -180,13 +184,15 @@ aws_data_pipeline/
 │   └── ecommerce_weekly_full_refresh_dag.py  # Optional weekly dbt --full-refresh DAG (paused by default for $0 FinOps)
 ├── dbt/
 │   ├── dbt_project.yml                       # dbt project configuration & materializations
-│   ├── profiles.yml                          # Redshift connection profile with env variables
+│   ├── profiles.yml                          # Dual-target profile: dev (Redshift) + local_duckdb ($0)
+│   ├── macros/                               # Cross-DB date macros (Redshift + DuckDB)
 │   ├── models/
-│   │   ├── staging/                          # Staging layer (7 views + sources.yml [44] + schema.yml [45])
-│   │   └── marts/                            # Marts layer (fct_orders, fct_order_items, dim_customers, dim_products + schema.yml [51])
+│   │   ├── staging/                          # Staging layer (8 views + sources.yml [44] + schema.yml [48])
+│   │   └── marts/                            # 2 Facts, 3 Dims, time_spine + MetricFlow semantic_models.yml & metrics.yml
 │   └── tests/                                # Custom generic test macros (generic/) + 6 singular reconciliation tests
 ├── include/
 │   ├── ingestion_guards.py                   # Empty-stage guard, deterministic archive key, and Safe ACK verifier
+│   ├── semantic_layer.py                     # dbt MetricFlow engine wrapper for DuckDB ($0), Redshift & offline explain
 │   └── sqs_parser.py                         # SQS S3 Event JSON parser, Mapping accessor extractor & deduplicator
 ├── docs/
 │   ├── BUSINESS_CASE.md                      # Business problems solved, stakeholder KPIs & BI consumption contract (EN)
@@ -200,6 +206,7 @@ aws_data_pipeline/
 ├── tests/
 │   ├── dags/test_dag_example.py              # Pytest DAG validation (imports, tags, retries >= 2)
 │   ├── test_ingestion_guards.py              # Unit tests for header, empty-stage, VersionId & Safe ACK (12/12 passing)
+│   ├── test_semantic_layer.py                # MetricFlow compilation tests: 36 metrics + 5 saved queries x 2 dialects (5/5 passing)
 │   └── test_sqs_parser.py                    # Unit tests for SQS, sequencer ordering & Mapping accessor (11/11 passing)
 ├── images/                                   # V2-V5 Draw.io diagrams (.drawio + .png) and live verification screenshots
 ├── scripts/
@@ -207,6 +214,8 @@ aws_data_pipeline/
 │   ├── create_ops_audit_table.sql            # Redshift DDL for ops.pipeline_ingestion_audit
 │   ├── empty_versioned_bucket.py             # Purges S3 Object Versions & DeleteMarkers before stack deletion
 │   ├── export_to_csv.py                      # Extracts clean marts CSVs to exports/ via redshift-connector
+│   ├── load_local_duckdb.py                  # Loads 9 Olist CSVs from data/ into local DuckDB ($0 dev/test)
+│   ├── query_semantic_metrics.py             # CLI to list/explain/query MetricFlow metrics on DuckDB or Redshift
 │   └── upload_to_s3.sh                       # Bash script for S3 raw data synchronization
 ├── Dockerfile                                # Astronomer Runtime 3.3 Dockerfile
 ├── Makefile                                  # Shortcuts: verify, cfn-validate, cfn-deploy, cfn-status, cfn-delete, export-data
